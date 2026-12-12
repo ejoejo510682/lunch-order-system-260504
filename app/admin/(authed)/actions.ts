@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireRole } from '@/lib/auth/getCurrentAdmin';
 import { getTodayInTaipei, buildTodayTimestamp } from '@/lib/date';
+import { recordBalanceTransaction } from '@/lib/balance';
 
 export interface SessionActionState {
   error?: string;
@@ -171,7 +172,7 @@ export async function cancelSession(
   if (!reason)    return { error: '請填寫取消原因' };
 
   const supabase = await createClient();
-  const { error } = await supabase
+  const { data: updated, error } = await supabase
     .from('daily_sessions')
     .update({
       status:              'cancelled',
@@ -180,9 +181,31 @@ export async function cancelSession(
       cancellation_reason: reason,
     })
     .eq('id', sessionId)
-    .neq('status', 'cancelled');
+    .neq('status', 'cancelled')
+    .select('id');
 
   if (error) return { error: `取消失敗：${error.message}` };
+
+  // 場次真的被取消了（不是重複點擊已取消的場次）才退款，避免重複退款
+  if (updated && updated.length > 0) {
+    const { data: orders } = await supabase
+      .from('orders')
+      .select('id, employee_id, employee_name, total_amount')
+      .eq('session_id', sessionId)
+      .eq('status', 'submitted');
+
+    for (const o of orders ?? []) {
+      await recordBalanceTransaction(supabase, {
+        employeeId:   o.employee_id,
+        employeeName: o.employee_name,
+        type:         'refund',
+        amount:       o.total_amount,
+        orderId:      o.id,
+        createdBy:    admin.id,
+        note:         `場次取消退款：${reason}`,
+      });
+    }
+  }
 
   revalidatePath(PATH);
   return { success: true };

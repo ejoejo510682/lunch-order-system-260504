@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { getUnpaidAmount } from './history/actions';
+import { getBalance } from './history/actions';
 
 interface Employee {
   id: string;
@@ -22,7 +22,7 @@ export function IdentitySelector({ employees }: { employees: Employee[] }) {
   const [selectedId, setSelectedId] = useState('');
   const [forceSelect, setForceSelect] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [unpaidAmount, setUnpaidAmount] = useState<number | null>(null);
+  const [balance, setBalance] = useState<number | null>(null);
 
   useEffect(() => {
     try {
@@ -34,12 +34,12 @@ export function IdentitySelector({ employees }: { employees: Employee[] }) {
 
   useEffect(() => {
     if (!saved) {
-      setUnpaidAmount(null);
+      setBalance(null);
       return;
     }
     let cancelled = false;
-    getUnpaidAmount(saved.id).then((result) => {
-      if (!cancelled && result.ok) setUnpaidAmount(result.amount);
+    getBalance(saved.id).then((result) => {
+      if (!cancelled && result.ok) setBalance(result.balance);
     });
     return () => { cancelled = true; };
   }, [saved]);
@@ -70,10 +70,17 @@ export function IdentitySelector({ employees }: { employees: Employee[] }) {
           <div className="bg-zinc-50 rounded-2xl border border-zinc-200 p-6 text-center mb-6">
             <p className="text-xs text-zinc-500 mb-1">目前身份</p>
             <p className="text-xl font-bold text-zinc-900">{saved.name}</p>
-            {unpaidAmount !== null && unpaidAmount > 0 && (
-              <p className="text-sm text-red-600 font-medium mt-3">
-                未付款金額：NT${unpaidAmount}
-              </p>
+            {balance !== null && (
+              <>
+                <p className={`text-sm font-medium mt-3 ${balance < 0 ? 'text-red-600' : 'text-zinc-600'}`}>
+                  儲值金餘額：NT${balance}
+                </p>
+                {balance <= 0 && (
+                  <p className="text-xs text-red-500 mt-1">
+                    {balance < 0 ? '餘額已用完且欠費，請儘快找訂餐員儲值' : '餘額已用完，請找訂餐員儲值'}
+                  </p>
+                )}
+              </>
             )}
           </div>
 

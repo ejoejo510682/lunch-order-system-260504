@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { recordBalanceTransaction } from '@/lib/balance';
 
 export interface SubmitOrderInput {
   employeeId: string;
@@ -152,6 +153,16 @@ export async function submitOrder(input: SubmitOrderInput): Promise<SubmitOrderR
     await supabase.from('orders').delete().eq('id', order.id);
     return { ok: false, error: `下單失敗（明細）：${itemsInsertErr.message}` };
   }
+
+  // 儲值金扣款（不夠也不擋單，只是餘額會變負的）
+  await recordBalanceTransaction(supabase, {
+    employeeId:   employee.id,
+    employeeName: employee.name,
+    type:         'deduction',
+    amount:       -totalAmount,
+    orderId:      order.id,
+    note:         isFreeform ? '自由填寫點餐' : null,
+  });
 
   revalidatePath('/admin');
   return { ok: true, orderId: order.id };

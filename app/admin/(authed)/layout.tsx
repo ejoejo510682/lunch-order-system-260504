@@ -8,6 +8,7 @@ interface NavItemDef extends NavItem {
 const NAV_ITEMS: NavItemDef[] = [
   { href: '/admin',             label: '今日總覽',     roles: ['admin', 'orderer', 'accountant'] },
   { href: '/admin/vendors',     label: '廠商與菜單',   roles: ['admin', 'orderer'] },
+  { href: '/admin/balances',    label: '儲值管理',     roles: ['admin', 'orderer'] },
   { href: '/admin/settlements', label: '週結勾選',     roles: ['admin', 'orderer'] },
   { href: '/admin/employees',   label: '員工管理',     roles: ['admin'] },
   { href: '/admin/reports',     label: '結算報表',     roles: ['admin', 'accountant'] },

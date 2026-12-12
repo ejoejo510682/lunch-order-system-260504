@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { recordBalanceTransaction } from '@/lib/balance';
 
 interface BaseInput {
   orderId: string;
@@ -21,7 +22,7 @@ export async function cancelOrder({ orderId, employeeId }: BaseInput): Promise<C
   // 撈訂單，驗證 employee_id 與 editable_until
   const { data: order, error: fetchErr } = await supabase
     .from('orders')
-    .select('id, employee_id, editable_until, status')
+    .select('id, employee_id, employee_name, total_amount, editable_until, status')
     .eq('id', orderId)
     .maybeSingle();
 
@@ -38,6 +39,16 @@ export async function cancelOrder({ orderId, employeeId }: BaseInput): Promise<C
     .eq('id', orderId);
 
   if (updateErr) return { ok: false, error: `取消失敗：${updateErr.message}` };
+
+  // 退回儲值金
+  await recordBalanceTransaction(supabase, {
+    employeeId:   order.employee_id,
+    employeeName: order.employee_name,
+    type:         'refund',
+    amount:       order.total_amount,
+    orderId:      order.id,
+    note:         '員工自行取消訂單退款',
+  });
 
   revalidatePath(`/liff/orders/${orderId}`);
   revalidatePath('/admin');
@@ -65,7 +76,7 @@ export async function updateOrderItems({
 
   const { data: order, error: fetchErr } = await supabase
     .from('orders')
-    .select('id, employee_id, editable_until, status, session_id')
+    .select('id, employee_id, employee_name, total_amount, editable_until, status, session_id')
     .eq('id', orderId)
     .maybeSingle();
 
@@ -134,6 +145,16 @@ export async function updateOrderItems({
     .update({ total_amount: newTotal })
     .eq('id', orderId);
   if (updateErr) return { ok: false, error: `修改失敗（總額）：${updateErr.message}` };
+
+  // 儲值金調整差額（原本扣 oldTotal，改成要扣 newTotal，補記差額）
+  await recordBalanceTransaction(supabase, {
+    employeeId:   order.employee_id,
+    employeeName: order.employee_name,
+    type:         'adjustment',
+    amount:       order.total_amount - newTotal,
+    orderId:      order.id,
+    note:         '員工自行修改訂單金額調整',
+  });
 
   revalidatePath(`/liff/orders/${orderId}`);
   revalidatePath('/admin');

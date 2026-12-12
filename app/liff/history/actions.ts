@@ -2,6 +2,7 @@
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getThisWeekMonFri, getMonFriOfWeekContaining, shiftWeek } from '@/lib/week';
+import { getEmployeeBalance } from '@/lib/balance';
 
 export interface WeeklyOrder {
   id: string;
@@ -193,4 +194,25 @@ export async function getUnpaidAmount(employeeId: string): Promise<UnpaidResult 
   }
 
   return { ok: true, amount: unpaid };
+}
+
+export interface BalanceResult {
+  ok: true;
+  balance: number;
+}
+
+// 儲值金餘額（取代上面的 getUnpaidAmount 週結欠款邏輯）
+export async function getBalance(employeeId: string): Promise<BalanceResult | WeeklyError> {
+  if (!employeeId) return { ok: false, error: '缺少身份資訊' };
+
+  const supabase = createAdminClient();
+  const { data: emp } = await supabase
+    .from('employees')
+    .select('id')
+    .eq('id', employeeId)
+    .maybeSingle();
+  if (!emp) return { ok: false, error: '員工不存在' };
+
+  const balance = await getEmployeeBalance(supabase, employeeId);
+  return { ok: true, balance };
 }

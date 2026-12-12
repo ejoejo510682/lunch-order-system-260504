@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { requireRole } from '@/lib/auth/getCurrentAdmin';
 import { getMonFriOfWeekContaining } from '@/lib/week';
+import { recordBalanceTransaction } from '@/lib/balance';
 
 export interface AdminEditItem {
   menu_item_id: string | null;
@@ -104,6 +105,17 @@ export async function adminCreateOrder(input: {
     return { ok: false, error: `建立訂單失敗（明細）：${itemsErr.message}` };
   }
 
+  // 儲值金扣款
+  await recordBalanceTransaction(sb, {
+    employeeId:   employeeId,
+    employeeName: emp.name,
+    type:         'deduction',
+    amount:       -total,
+    orderId:      order.id,
+    createdBy:    admin.id,
+    note:         `[後台補單] ${reason.trim()}`,
+  });
+
   revalidatePath(`/admin/sessions/${sessionId}`);
   revalidatePath('/admin');
   revalidatePath('/admin/settlements');
@@ -139,13 +151,21 @@ export async function adminUpdateOrder(input: {
   // 撈訂單與場次狀態
   const { data: order, error: fetchErr } = await supabase
     .from('orders')
-    .select('id, session_id, status, session:daily_sessions(status)')
+    .select('id, session_id, status, employee_id, employee_name, total_amount, session:daily_sessions(status)')
     .eq('id', orderId)
     .maybeSingle();
 
   if (fetchErr || !order) return { ok: false, error: '訂單不存在' };
 
-  type OrderRaw = { id: string; session_id: string; status: string; session: { status: string } | null };
+  type OrderRaw = {
+    id: string;
+    session_id: string;
+    status: string;
+    employee_id: string | null;
+    employee_name: string;
+    total_amount: number;
+    session: { status: string } | null;
+  };
   const o = order as unknown as OrderRaw;
 
   if (o.status === 'cancelled') return { ok: false, error: '此訂單已取消，無法編輯' };
@@ -186,6 +206,17 @@ export async function adminUpdateOrder(input: {
     .update({ total_amount: newTotal })
     .eq('id', orderId);
   if (updateErr) return { ok: false, error: `修改失敗（總額）：${updateErr.message}` };
+
+  // 儲值金調整差額
+  await recordBalanceTransaction(supabase, {
+    employeeId:   o.employee_id,
+    employeeName: o.employee_name,
+    type:         'adjustment',
+    amount:       o.total_amount - newTotal,
+    orderId:      o.id,
+    createdBy:    admin.id,
+    note:         `訂餐員/管理員修改訂單：${reason.trim()}`,
+  });
 
   revalidatePath(`/admin/sessions/${o.session_id}`);
   revalidatePath('/admin');
@@ -231,13 +262,14 @@ export async function bulkUpdateItemPrice(input: {
   // 2. 撈該場次所有 submitted 訂單
   const { data: orders, error: ordersErr } = await sb
     .from('orders')
-    .select('id, employee_id')
+    .select('id, employee_id, employee_name, total_amount')
     .eq('session_id', sessionId)
     .eq('status', 'submitted');
   if (ordersErr) return { ok: false, error: `撈訂單失敗：${ordersErr.message}` };
   if (!orders || orders.length === 0) return { ok: false, error: '此場次沒有有效訂單' };
 
   const orderIdToEmployee = new Map(orders.map((o) => [o.id, o.employee_id]));
+  const orderMap = new Map(orders.map((o) => [o.id, o]));
   const orderIds = orders.map((o) => o.id);
 
   // 3. 找出該品項+原價的 order_items
@@ -270,7 +302,7 @@ export async function bulkUpdateItemPrice(input: {
     .in('id', itemIds);
   if (updItemsErr) return { ok: false, error: `更新訂單品項失敗：${updItemsErr.message}` };
 
-  // 5. 重算每筆受影響訂單的總額
+  // 5. 重算每筆受影響訂單的總額 + 儲值金差額調整
   for (const oid of affectedOrderIds) {
     const { data: oitems } = await sb
       .from('order_items')
@@ -281,6 +313,19 @@ export async function bulkUpdateItemPrice(input: {
       0,
     );
     await sb.from('orders').update({ total_amount: total }).eq('id', oid);
+
+    const orig = orderMap.get(oid);
+    if (orig) {
+      await recordBalanceTransaction(sb, {
+        employeeId:   orig.employee_id,
+        employeeName: orig.employee_name,
+        type:         'adjustment',
+        amount:       orig.total_amount - total,
+        orderId:      oid,
+        createdBy:    admin.id,
+        note:         `批次改價：${reason.trim()}`,
+      });
+    }
   }
 
   // 6. 取消受影響員工本週的已付清標記
@@ -323,7 +368,7 @@ export async function bulkUpdateItemPrice(input: {
 
 // 取消整筆訂單（admin/orderer 不受 5 分鐘限制）
 export async function adminCancelOrder(orderId: string): Promise<AdminUpdateOrderResult> {
-  await requireRole(['admin', 'orderer']);
+  const admin = await requireRole(['admin', 'orderer']);
 
   if (!orderId) return { ok: false, error: '無效的訂單' };
 
@@ -331,7 +376,7 @@ export async function adminCancelOrder(orderId: string): Promise<AdminUpdateOrde
 
   const { data: order } = await supabase
     .from('orders')
-    .select('id, session_id, status')
+    .select('id, session_id, status, employee_id, employee_name, total_amount')
     .eq('id', orderId)
     .maybeSingle();
 
@@ -344,6 +389,16 @@ export async function adminCancelOrder(orderId: string): Promise<AdminUpdateOrde
     .eq('id', orderId);
 
   if (error) return { ok: false, error: `取消失敗：${error.message}` };
+
+  await recordBalanceTransaction(supabase, {
+    employeeId:   order.employee_id,
+    employeeName: order.employee_name,
+    type:         'refund',
+    amount:       order.total_amount,
+    orderId:      order.id,
+    createdBy:    admin.id,
+    note:         '訂餐員/管理員取消訂單退款',
+  });
 
   revalidatePath(`/admin/sessions/${order.session_id}`);
   revalidatePath('/admin');
