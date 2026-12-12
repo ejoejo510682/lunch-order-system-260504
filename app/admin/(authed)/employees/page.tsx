@@ -8,7 +8,7 @@ export default async function EmployeesPage() {
   const supabase = await createClient();
   const { data: employees, error } = await supabase
     .from('employees')
-    .select('id, name, line_user_id, created_at')
+    .select('id, name, line_user_id, is_active, created_at')
     .order('created_at', { ascending: true });
 
   if (error) {

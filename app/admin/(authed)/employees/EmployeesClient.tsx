@@ -2,12 +2,13 @@
 
 import { useState, useTransition } from 'react';
 import { EmployeeForm } from './EmployeeForm';
-import { deleteEmployee } from './actions';
+import { deleteEmployee, toggleEmployeeActive } from './actions';
 
 interface Employee {
   id: string;
   name: string;
   line_user_id: string | null;
+  is_active: boolean;
   created_at: string;
 }
 
@@ -19,15 +20,34 @@ type ModalState =
 export function EmployeesClient({ employees }: { employees: Employee[] }) {
   const [modal, setModal] = useState<ModalState>({ mode: 'closed' });
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [tab, setTab] = useState<'active' | 'inactive'>('active');
   const [, startTransition] = useTransition();
 
   const closeModal = () => setModal({ mode: 'closed' });
+
+  const activeEmployees = employees.filter((e) => e.is_active);
+  const inactiveEmployees = employees.filter((e) => !e.is_active);
+  const visibleEmployees = tab === 'active' ? activeEmployees : inactiveEmployees;
+
+  const handleToggleActive = (employee: Employee) => {
+    setBusyId(employee.id);
+    startTransition(async () => {
+      try {
+        await toggleEmployeeActive(employee.id, !employee.is_active);
+      } catch (e) {
+        alert(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
 
   const handleDelete = (employee: Employee) => {
     const ok = confirm(
       `確定要刪除「${employee.name}」嗎？\n\n` +
       `這位員工過去的訂單會保留，但姓名顯示會用快照（已記下的姓名）。\n` +
-      `此動作無法還原。`,
+      `此動作無法還原。\n\n` +
+      `如果只是離職、暫時不想在點餐名單出現，建議改用「停用」就好，不用刪除。`,
     );
     if (!ok) return;
 
@@ -49,7 +69,7 @@ export function EmployeesClient({ employees }: { employees: Employee[] }) {
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-zinc-900">員工管理</h1>
           <p className="text-sm text-zinc-500 mt-1">
-            管理員工名單。員工被刪除後，歷史訂單仍會保留姓名紀錄。
+            已停用的員工不會出現在點餐選單，但歷史訂單與儲值紀錄都會保留
           </p>
         </div>
         <button
@@ -61,15 +81,38 @@ export function EmployeesClient({ employees }: { employees: Employee[] }) {
         </button>
       </div>
 
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => setTab('active')}
+          className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+            tab === 'active' ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-50'
+          }`}
+        >
+          在職中（{activeEmployees.length}）
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('inactive')}
+          className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+            tab === 'inactive' ? 'bg-zinc-900 text-white' : 'bg-white border border-zinc-300 text-zinc-700 hover:bg-zinc-50'
+          }`}
+        >
+          已停用（{inactiveEmployees.length}）
+        </button>
+      </div>
+
       <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden">
-        {employees.length === 0 ? (
+        {visibleEmployees.length === 0 ? (
           <div className="p-12 text-center text-zinc-500">
-            <p className="text-sm">還沒有員工，點右上「新增員工」開始</p>
+            <p className="text-sm">
+              {tab === 'active' ? '還沒有在職員工，點右上「新增員工」開始' : '目前沒有已停用的員工'}
+            </p>
           </div>
         ) : (
           <>
             <ul className="sm:hidden divide-y divide-zinc-100">
-              {employees.map((e) => (
+              {visibleEmployees.map((e) => (
                 <li key={e.id} className="px-4 py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-zinc-900 truncate">{e.name}</p>
@@ -92,11 +135,19 @@ export function EmployeesClient({ employees }: { employees: Employee[] }) {
                     </button>
                     <button
                       type="button"
+                      onClick={() => handleToggleActive(e)}
+                      disabled={busyId === e.id}
+                      className="px-3 py-1.5 rounded-lg text-sm text-zinc-600 hover:bg-zinc-100 font-medium disabled:opacity-50"
+                    >
+                      {e.is_active ? '停用' : '啟用'}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleDelete(e)}
                       disabled={busyId === e.id}
                       className="px-3 py-1.5 rounded-lg text-sm text-red-600 hover:bg-red-50 font-medium disabled:opacity-50"
                     >
-                      {busyId === e.id ? '刪除中…' : '刪除'}
+                      {busyId === e.id ? '處理中…' : '刪除'}
                     </button>
                   </div>
                 </li>
@@ -117,7 +168,7 @@ export function EmployeesClient({ employees }: { employees: Employee[] }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {employees.map((e) => (
+                {visibleEmployees.map((e) => (
                   <tr key={e.id} className="hover:bg-zinc-50">
                     <td className="px-6 py-4 text-sm font-medium text-zinc-900 truncate">
                       {e.name}
@@ -142,11 +193,19 @@ export function EmployeesClient({ employees }: { employees: Employee[] }) {
                       </button>
                       <button
                         type="button"
+                        onClick={() => handleToggleActive(e)}
+                        disabled={busyId === e.id}
+                        className="text-sm text-zinc-600 hover:text-zinc-900 font-medium disabled:opacity-50"
+                      >
+                        {e.is_active ? '停用' : '啟用'}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleDelete(e)}
                         disabled={busyId === e.id}
                         className="text-sm text-red-600 hover:text-red-800 font-medium disabled:opacity-50"
                       >
-                        {busyId === e.id ? '刪除中...' : '刪除'}
+                        {busyId === e.id ? '處理中...' : '刪除'}
                       </button>
                     </td>
                   </tr>

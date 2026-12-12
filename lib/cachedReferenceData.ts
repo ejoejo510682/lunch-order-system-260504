@@ -21,13 +21,19 @@ export const getCachedActiveVendors = unstable_cache(
   { revalidate: 60 },
 );
 
+// 只回傳在職中的員工：用於 LIFF 點餐選單、後台補單選單這類「選人下單」的地方。
+// 員工管理頁本身要看到所有人（含已停用的），所以不走這個快取，直接查。
 export const getCachedEmployees = unstable_cache(
   async () => {
     const supabase = createAdminClient();
-    const { data } = await supabase.from('employees').select('id, name').order('name');
+    const { data } = await supabase
+      .from('employees')
+      .select('id, name')
+      .eq('is_active', true)
+      .order('name');
     return data ?? [];
   },
-  ['employees'],
+  ['employees-active'],
   { revalidate: 60 },
 );
 

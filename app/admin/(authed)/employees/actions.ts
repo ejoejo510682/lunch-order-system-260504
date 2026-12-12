@@ -51,6 +51,20 @@ export async function updateEmployee(
   return { success: true };
 }
 
+export async function toggleEmployeeActive(id: string, nextActive: boolean) {
+  await requireRole(['admin']);
+
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from('employees')
+    .update({ is_active: nextActive })
+    .eq('id', id);
+
+  if (error) throw new Error(`切換狀態失敗：${error.message}`);
+
+  revalidatePath(PATH);
+}
+
 export async function deleteEmployee(id: string) {
   await requireRole(['admin']);
 
