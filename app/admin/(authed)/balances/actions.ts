@@ -90,7 +90,17 @@ export interface BalanceTransactionRow {
   amount: number;
   note: string | null;
   created_at: string;
+  created_by_name: string | null;
 }
+
+type RawRow = {
+  id: string;
+  type: string;
+  amount: number;
+  note: string | null;
+  created_at: string;
+  created_by_admin: { name: string } | null;
+};
 
 export async function getBalanceHistory(employeeId: string): Promise<BalanceTransactionRow[]> {
   await requireRole(['admin', 'orderer']);
@@ -99,10 +109,57 @@ export async function getBalanceHistory(employeeId: string): Promise<BalanceTran
   const supabase = await createClient();
   const { data } = await supabase
     .from('balance_transactions')
-    .select('id, type, amount, note, created_at')
+    .select('id, type, amount, note, created_at, created_by_admin:admin_users!balance_transactions_created_by_fkey(name)')
     .eq('employee_id', employeeId)
     .order('created_at', { ascending: false })
     .limit(50);
 
-  return data ?? [];
+  return ((data as unknown as RawRow[]) ?? []).map((r) => ({
+    id: r.id,
+    type: r.type,
+    amount: r.amount,
+    note: r.note,
+    created_at: r.created_at,
+    created_by_name: r.created_by_admin?.name ?? null,
+  }));
+}
+
+export interface TopUpRecord {
+  id: string;
+  employeeName: string;
+  amount: number;
+  note: string | null;
+  createdAt: string;
+  createdByName: string | null;
+}
+
+// 全部員工的儲值紀錄（給「儲值紀錄」查詢列表用），只列 type='topup'
+export async function getTopUpRecords(): Promise<TopUpRecord[]> {
+  await requireRole(['admin', 'orderer']);
+
+  const supabase = await createClient();
+  const { data } = await supabase
+    .from('balance_transactions')
+    .select('id, employee_name, amount, note, created_at, created_by_admin:admin_users!balance_transactions_created_by_fkey(name)')
+    .eq('type', 'topup')
+    .order('created_at', { ascending: false })
+    .limit(300);
+
+  type RawTopUp = {
+    id: string;
+    employee_name: string;
+    amount: number;
+    note: string | null;
+    created_at: string;
+    created_by_admin: { name: string } | null;
+  };
+
+  return ((data as unknown as RawTopUp[]) ?? []).map((r) => ({
+    id: r.id,
+    employeeName: r.employee_name,
+    amount: r.amount,
+    note: r.note,
+    createdAt: r.created_at,
+    createdByName: r.created_by_admin?.name ?? null,
+  }));
 }

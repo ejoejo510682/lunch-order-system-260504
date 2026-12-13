@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { topUpBalance, bulkTopUp, getBalanceHistory, type BalanceTransactionRow } from './actions';
+import { topUpBalance, bulkTopUp, getBalanceHistory, type BalanceTransactionRow, type TopUpRecord } from './actions';
 
 export interface EmployeeBalance {
   id: string;
@@ -23,7 +23,13 @@ type ModalState =
   | { mode: 'bulk' }
   | { mode: 'history'; employee: EmployeeBalance };
 
-export function BalancesClient({ employees }: { employees: EmployeeBalance[] }) {
+export function BalancesClient({
+  employees,
+  topUpRecords,
+}: {
+  employees: EmployeeBalance[];
+  topUpRecords: TopUpRecord[];
+}) {
   const [modal, setModal] = useState<ModalState>({ mode: 'closed' });
   const closeModal = () => setModal({ mode: 'closed' });
 
@@ -95,6 +101,8 @@ export function BalancesClient({ employees }: { employees: EmployeeBalance[] }) 
         )}
       </div>
 
+      <TopUpRecordsSection records={topUpRecords} />
+
       {modal.mode === 'topup' && (
         <Modal title={`幫「${modal.employee.name}」儲值`} onClose={closeModal}>
           <TopUpForm employee={modal.employee} onClose={closeModal} />
@@ -111,6 +119,77 @@ export function BalancesClient({ employees }: { employees: EmployeeBalance[] }) 
         <Modal title={`「${modal.employee.name}」儲值明細`} onClose={closeModal}>
           <HistoryView employeeId={modal.employee.id} />
         </Modal>
+      )}
+    </div>
+  );
+}
+
+function TopUpRecordsSection({ records }: { records: TopUpRecord[] }) {
+  const [query, setQuery] = useState('');
+
+  const filtered = records.filter((r) => {
+    if (!query.trim()) return true;
+    const q = query.trim().toLowerCase();
+    return (
+      r.employeeName.toLowerCase().includes(q) ||
+      (r.createdByName ?? '').toLowerCase().includes(q)
+    );
+  });
+
+  const total = filtered.reduce((s, r) => s + r.amount, 0);
+
+  return (
+    <div className="bg-white rounded-2xl border border-zinc-200 overflow-hidden">
+      <div className="px-4 sm:px-6 py-4 border-b border-zinc-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-zinc-900">儲值紀錄</h2>
+          <p className="text-xs text-zinc-500 mt-0.5">
+            最近 {records.length} 筆儲值紀錄，可用員工姓名或操作人搜尋
+          </p>
+        </div>
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="搜尋員工姓名或操作人"
+          className="w-full sm:w-64 px-3 py-2 rounded-lg border border-zinc-300 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none transition"
+        />
+      </div>
+
+      {filtered.length === 0 ? (
+        <div className="p-8 text-center text-zinc-400 text-sm">
+          {records.length === 0 ? '還沒有任何儲值紀錄' : '沒有符合搜尋條件的紀錄'}
+        </div>
+      ) : (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-zinc-50 border-b border-zinc-200">
+                <tr>
+                  <th className="text-left text-xs font-semibold text-zinc-600 uppercase tracking-wider px-4 sm:px-6 py-3 whitespace-nowrap">日期時間</th>
+                  <th className="text-left text-xs font-semibold text-zinc-600 uppercase tracking-wider px-4 sm:px-6 py-3 whitespace-nowrap">員工</th>
+                  <th className="text-right text-xs font-semibold text-zinc-600 uppercase tracking-wider px-4 sm:px-6 py-3 whitespace-nowrap">金額</th>
+                  <th className="text-left text-xs font-semibold text-zinc-600 uppercase tracking-wider px-4 sm:px-6 py-3 whitespace-nowrap">操作人</th>
+                  <th className="text-left text-xs font-semibold text-zinc-600 uppercase tracking-wider px-4 sm:px-6 py-3">備註</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {filtered.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-4 sm:px-6 py-3 text-sm text-zinc-600 whitespace-nowrap">{formatDateTime(r.createdAt)}</td>
+                    <td className="px-4 sm:px-6 py-3 text-sm font-medium text-zinc-900 whitespace-nowrap">{r.employeeName}</td>
+                    <td className="px-4 sm:px-6 py-3 text-sm text-right font-semibold text-emerald-600 whitespace-nowrap">+{r.amount}</td>
+                    <td className="px-4 sm:px-6 py-3 text-sm text-zinc-600 whitespace-nowrap">{r.createdByName ?? '—'}</td>
+                    <td className="px-4 sm:px-6 py-3 text-sm text-zinc-500">{r.note ?? '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="px-4 sm:px-6 py-3 bg-zinc-50 border-t border-zinc-100 text-sm text-zinc-600 text-right">
+            篩選結果共 {filtered.length} 筆，合計 NT$ {total}
+          </div>
+        </>
       )}
     </div>
   );
@@ -318,7 +397,10 @@ function HistoryView({ employeeId }: { employeeId: string }) {
               {TYPE_LABEL[r.type] ?? r.type}
               {r.note && <span className="text-zinc-400 ml-2 text-xs">{r.note}</span>}
             </p>
-            <p className="text-xs text-zinc-400 mt-0.5">{formatDateTime(r.created_at)}</p>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              {formatDateTime(r.created_at)}
+              {r.created_by_name && `　操作人：${r.created_by_name}`}
+            </p>
           </div>
           <span className={`font-semibold ${r.amount < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
             {r.amount > 0 ? '+' : ''}{r.amount}
