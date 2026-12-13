@@ -9,7 +9,7 @@ export default async function BalancesPage() {
   const supabase = await createClient();
 
   const [{ data: employees, error: empErr }, { data: transactions, error: txErr }, topUpRecords] = await Promise.all([
-    supabase.from('employees').select('id, name').order('name'),
+    supabase.from('employees').select('id, name').eq('is_active', true).order('name'),
     supabase.from('balance_transactions').select('employee_id, amount'),
     getTopUpRecords(),
   ]);
